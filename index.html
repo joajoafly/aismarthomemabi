@@ -1,0 +1,1615 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 스마트홈 보안 및 환경 관제 대시보드</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- TensorFlow.js & Teachable Machine Image Library -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+  <!-- Google Fonts: Noto Sans KR & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans KR"', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+          boxShadow: {
+            clay: '0 10px 25px -5px rgba(15, 23, 42, 0.06), 0 8px 10px -6px rgba(15, 23, 42, 0.04), inset 0 1px 0 0 rgba(255, 255, 255, 0.9)',
+            'clay-sm': '0 4px 12px -2px rgba(15, 23, 42, 0.05), inset 0 1px 0 0 rgba(255, 255, 255, 0.85)',
+            'clay-pressed': 'inset 0 2px 6px rgba(15, 23, 42, 0.12)',
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    body {
+      background: linear-gradient(135deg, #f0f4f8 0%, #e6eef8 50%, #f4f1fa 100%);
+      min-height: 100vh;
+    }
+
+    /* 긴급 SOS 발생 시 화면 전체 테두리 점멸 효과 */
+    @keyframes sosPulseBorder {
+      0%, 100% {
+        box-shadow: inset 0 0 0 0 rgba(239, 68, 68, 0);
+      }
+      50% {
+        box-shadow: inset 0 0 0 12px rgba(239, 68, 68, 0.85);
+      }
+    }
+    .sos-active-screen {
+      animation: sosPulseBorder 0.9s infinite ease-in-out;
+    }
+
+    /* 피아노 건반 입체감 스타일 */
+    .piano-key {
+      transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.12s ease;
+    }
+    .piano-key:active, .piano-key.key-pressed {
+      transform: translateY(3px);
+      box-shadow: inset 0 3px 6px rgba(15, 23, 42, 0.18);
+    }
+
+    /* 5x5 마이크로비트 LED 도트 매트릭스 미리보기 */
+    .led-dot {
+      transition: background-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .led-on {
+      background-color: #ff2a55;
+      box-shadow: 0 0 8px #ff2a55, 0 0 14px rgba(255, 42, 85, 0.6);
+    }
+    .led-off {
+      background-color: #334155;
+    }
+
+    /* 스크롤바 정돈 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="text-slate-800 font-sans antialiased selection:bg-indigo-100 selection:text-indigo-800">
+
+  <!-- 토스트 알림 컨테이너 (alert() 대체) -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm pointer-events-none"></div>
+
+  <!-- SOS 긴급 경보 오버레이 배너 -->
+  <div id="sosBanner" class="hidden sticky top-0 z-40 bg-red-600 text-white px-4 py-3.5 shadow-lg border-b-2 border-red-400">
+    <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <span class="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white text-red-600 font-extrabold text-lg animate-bounce">🚨</span>
+        <div>
+          <p class="font-extrabold text-base sm:text-lg tracking-tight">긴급 상황 감지: SOS 경보 발령!</p>
+          <p id="sosTriggerReason" class="text-xs sm:text-sm text-red-100">음성 인식에서 긴급 호출 키워드가 감지되었습니다.</p>
+        </div>
+      </div>
+      <button onclick="clearEmergencySOS()" class="px-4 py-2 rounded-xl bg-white text-red-600 font-bold text-sm hover:bg-red-50 active:scale-95 transition shadow-md cursor-pointer">
+        ✓ 상황 해제 및 초기화
+      </button>
+    </div>
+  </div>
+
+  <!-- 메인 앱 래퍼 -->
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 space-y-6">
+
+    <!-- 1. 상단 글로벌 네비게이션 & 연결 제어 헤더 -->
+    <header class="bg-white/85 backdrop-blur-md rounded-3xl p-4 sm:p-5 shadow-clay border border-white/80">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <!-- 타이틀 & 연결 상태 배지 -->
+        <div class="flex items-start sm:items-center gap-3.5">
+          <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-sky-500 flex items-center justify-center text-white text-2xl shadow-md shrink-0">
+            🏠
+          </div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h1 class="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">AI 스마트홈 보안 및 환경 관제 대시보드</h1>
+              <span id="connectionBadge" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                <span id="connectionDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+                <span id="connectionStatusText">연결 끊음</span>
+              </span>
+            </div>
+            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Teachable Machine 비전 출입통제 · Web Speech SOS · micro:bit 센서/액추에이터</p>
+          </div>
+        </div>
+
+        <!-- 제어 액션 버튼 그룹 -->
+        <div class="flex flex-wrap items-center gap-2 sm:gap-2.5">
+          <!-- 마이크로비트 연결/끊음 토글 버튼 -->
+          <button id="serialToggleBtn" onclick="toggleSerialConnection()" class="px-4 py-2.5 rounded-2xl font-bold text-sm text-white bg-indigo-600 hover:bg-indigo-700 active:scale-95 transition shadow-clay-sm flex items-center gap-2 cursor-pointer">
+            <span id="serialBtnIcon">🔌</span>
+            <span id="serialBtnText">마이크로비트 연결</span>
+          </button>
+
+          <!-- 가상 시뮬레이션 모드 토글 -->
+          <button id="simToggleBtn" onclick="toggleSimulationMode()" class="px-3.5 py-2.5 rounded-2xl font-semibold text-xs sm:text-sm bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 active:scale-95 transition flex items-center gap-1.5 cursor-pointer">
+            <span>🧪</span>
+            <span id="simBtnText">가상 모드: OFF</span>
+          </button>
+
+          <!-- 웹 사운드 음소거 토글 -->
+          <button id="muteToggleBtn" onclick="toggleWebAudioMute()" class="px-3.5 py-2.5 rounded-2xl font-semibold text-xs sm:text-sm bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 active:scale-95 transition flex items-center gap-1.5 cursor-pointer">
+            <span id="muteBtnIcon">🔊</span>
+            <span id="muteBtnText">웹 소리 켜짐</span>
+          </button>
+
+          <!-- 연결 가이드 & MakeCode 코드 모달 버튼 -->
+          <button onclick="openModal('guideModal')" class="px-3.5 py-2.5 rounded-2xl font-semibold text-xs sm:text-sm bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 active:scale-95 transition flex items-center gap-1.5 cursor-pointer">
+            <span>📖</span>
+            <span>연결 가이드 & MakeCode</span>
+          </button>
+
+          <!-- 오류 해결 안내 모달 버튼 -->
+          <button onclick="openModal('troubleshootModal')" class="px-3.5 py-2.5 rounded-2xl font-semibold text-xs sm:text-sm bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 active:scale-95 transition flex items-center gap-1.5 cursor-pointer">
+            <span>🛠️</span>
+            <span>오류 해결 안내</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 2. 메인 2단 대시보드 그리드 -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+      <!-- 좌측 컬럼 (7칸): AI 비전 출입 통제 + 음성 인식 SOS -->
+      <div class="lg:col-span-7 space-y-6">
+
+        <!-- 2-1. 티처블머신 AI 비전 출입 통제 패널 -->
+        <section class="bg-white/85 backdrop-blur-md rounded-3xl p-5 sm:p-6 shadow-clay border border-white/80 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+              <span class="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-lg font-bold">📷</span>
+              <div>
+                <h2 class="text-base sm:text-lg font-extrabold text-slate-900">AI 비전 스마트 출입 통제</h2>
+                <p class="text-xs text-slate-500">가족1·가족2 → 통과(하트) / 친구·배경 → 통과안됨(해골)</p>
+              </div>
+            </div>
+
+            <!-- 배경 소음 방지 스마트 경고음 옵션 -->
+            <label class="inline-flex items-center gap-2 bg-slate-100/90 px-3 py-1.5 rounded-xl border border-slate-200 cursor-pointer select-none">
+              <input id="smartAlarmCheckbox" type="checkbox" checked class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500" />
+              <span class="text-xs font-semibold text-slate-700">배경 상태 무음 대기 (친구만 경고음)</span>
+            </label>
+          </div>
+
+          <!-- 티처블머신 URL 입력 바 -->
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input
+              id="tmModelUrlInput"
+              type="url"
+              placeholder="https://teachablemachine.withgoogle.com/models/여기에모델ID/"
+              class="flex-1 px-4 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition"
+            />
+            <button id="loadTmBtn" onclick="initTeachableMachine()" class="px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-clay-sm active:scale-95 transition shrink-0 cursor-pointer">
+              모델 불러오기 & 웹캠 준비
+            </button>
+          </div>
+
+          <!-- 출입통제 실행 통제 컨트롤 바 (버튼 클릭 시에만 10초 주기 감지 작동) -->
+          <div class="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-2xl bg-indigo-50/70 border border-indigo-100">
+            <button
+              id="accessControlToggleBtn"
+              onclick="toggleAccessControlExecution()"
+              class="px-4 py-2.5 rounded-xl font-extrabold text-xs sm:text-sm bg-slate-700 hover:bg-slate-800 text-white shadow-clay-sm active:scale-95 transition flex items-center gap-2 cursor-pointer"
+            >
+              <span id="accessControlBtnIcon">🛡️</span>
+              <span id="accessControlBtnText">출입통제 실행: OFF (대기 중)</span>
+            </button>
+
+            <div class="flex items-center gap-2">
+              <span id="scanCountdownBadge" class="px-3 py-1.5 rounded-xl text-xs font-mono font-bold bg-white text-slate-600 border border-slate-200 shadow-sm">
+                ⏸️ 대기 중 (버튼을 눌러 시작)
+              </span>
+            </div>
+          </div>
+
+          <!-- 웹캠 화면 + 판정 결과 및 확률 게이지 -->
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+            <!-- 웹캠 비디오 박스 -->
+            <div class="md:col-span-5 relative bg-slate-900 rounded-2xl overflow-hidden aspect-square flex items-center justify-center border-2 border-slate-200 shadow-inner">
+              <div id="webcamContainer" class="w-full h-full flex items-center justify-center [&>canvas]:w-full [&>canvas]:h-full [&>canvas]:object-cover">
+                <div class="text-center p-4 text-slate-400 space-y-1.5">
+                  <div class="text-3xl">🎥</div>
+                  <p class="text-xs font-medium">모델을 불러온 뒤<br/>[출입통제 실행] 버튼을 눌러주세요</p>
+                </div>
+              </div>
+              <span id="webcamLiveBadge" class="hidden absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-700/90 text-white tracking-wider">
+                ● READY (대기 중)
+              </span>
+            </div>
+
+            <!-- 판정 배너 & 클래스 확률 바 -->
+            <div class="md:col-span-7 flex flex-col justify-between space-y-3">
+              <!-- 출입 판정 대형 배너 -->
+              <div id="accessResultBanner" class="rounded-2xl p-4 bg-slate-100 border-2 border-slate-200 text-center transition-all duration-200">
+                <p class="text-xs font-bold uppercase tracking-wider text-slate-500">현재 출입 판정 상태</p>
+                <p id="accessResultText" class="text-xl sm:text-2xl font-extrabold text-slate-700 mt-1">⏳ 대기 중 (인식 전)</p>
+                <p id="accessResultSub" class="text-xs text-slate-500 mt-0.5">신뢰도 85% 이상 감지 시 자동 판정됩니다.</p>
+              </div>
+
+              <!-- 클래스별 확률 게이지 -->
+              <div id="predictionBarsContainer" class="bg-slate-50/90 rounded-2xl p-3.5 border border-slate-200/80 space-y-2.5">
+                <div class="flex justify-between items-center text-xs font-bold text-slate-500">
+                  <span>클래스별 인식 확률</span>
+                  <span>임계값: 85%</span>
+                </div>
+                <div id="predictionList" class="space-y-2">
+                  <!-- 기본 4개 클래스 플레이스홀더 -->
+                  <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-semibold"><span>가족1 (통과)</span><span class="font-mono text-slate-500">0%</span></div>
+                    <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden"><div class="h-full bg-emerald-500 rounded-full" style="width: 0%"></div></div>
+                  </div>
+                  <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-semibold"><span>가족2 (통과)</span><span class="font-mono text-slate-500">0%</span></div>
+                    <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden"><div class="h-full bg-emerald-500 rounded-full" style="width: 0%"></div></div>
+                  </div>
+                  <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-semibold"><span>친구 (통과안됨)</span><span class="font-mono text-slate-500">0%</span></div>
+                    <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden"><div class="h-full bg-rose-500 rounded-full" style="width: 0%"></div></div>
+                  </div>
+                  <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-semibold"><span>배경 (통과안됨)</span><span class="font-mono text-slate-500">0%</span></div>
+                    <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden"><div class="h-full bg-slate-500 rounded-full" style="width: 0%"></div></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 수동 시뮬레이션 테스트 버튼 (웹캠 없이도 로직 & 마이크로비트 테스트 가능) -->
+          <div class="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs font-bold text-slate-500">⚡ 빠른 인식 시뮬레이션 테스트:</span>
+            <div class="flex flex-wrap gap-1.5">
+              <button onclick="simulateClassDetection('가족1', 0.96)" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 active:scale-95 transition cursor-pointer">
+                👩 가족1 감지
+              </button>
+              <button onclick="simulateClassDetection('가족2', 0.95)" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 active:scale-95 transition cursor-pointer">
+                👨 가족2 감지
+              </button>
+              <button onclick="simulateClassDetection('친구', 0.94)" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 active:scale-95 transition cursor-pointer">
+                🧑 친구 감지
+              </button>
+              <button onclick="simulateClassDetection('배경', 0.98)" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 active:scale-95 transition cursor-pointer">
+                🖼️ 배경 감지
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2-2. 음성 인식 기반 SOS 긴급 경보 패널 -->
+        <section class="bg-white/85 backdrop-blur-md rounded-3xl p-5 sm:p-6 shadow-clay border border-white/80 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+              <span class="w-9 h-9 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center text-lg font-bold">🎙️</span>
+              <div>
+                <h2 class="text-base sm:text-lg font-extrabold text-slate-900">음성 인식 SOS 긴급 구조 감지</h2>
+                <p class="text-xs text-slate-500">"도와줘" 또는 "119" 음성 인식 시 마이크로비트 SOS 표시 및 "경고" 경보</p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <button id="speechToggleBtn" onclick="toggleSpeechRecognition()" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-clay-sm active:scale-95 transition cursor-pointer">
+                🎤 음성 감지 시작
+              </button>
+              <button onclick="triggerEmergencySOS('수동 SOS 테스트 버튼 클릭')" class="px-3 py-2 rounded-xl text-xs font-bold bg-rose-100 hover:bg-rose-200 text-rose-700 border border-rose-200 active:scale-95 transition cursor-pointer">
+                🚨 SOS 테스트
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-slate-50 rounded-2xl p-3.5 border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span id="micStatusDot" class="w-2.5 h-2.5 rounded-full bg-slate-400 shrink-0"></span>
+              <p id="speechTranscript" class="text-sm text-slate-600 truncate">
+                음성 인식이 꺼져 있습니다. [음성 감지 시작] 버튼을 눌러주세요.
+              </p>
+            </div>
+            <span class="text-[11px] font-mono text-slate-400 shrink-0">ko-KR</span>
+          </div>
+        </section>
+      </div>
+
+      <!-- 우측 컬럼 (5칸): 실시간 온도·빛 센서 모니터링 & 가상 LED 상태 -->
+      <div class="lg:col-span-5 space-y-6">
+
+        <!-- 2-3. 실시간 실내 온도 & 빛 센서 카드 + 그래프 -->
+        <section class="bg-white/85 backdrop-blur-md rounded-3xl p-5 sm:p-6 shadow-clay border border-white/80 space-y-5">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+              <span class="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-lg font-bold">🌡️</span>
+              <div>
+                <h2 class="text-base sm:text-lg font-extrabold text-slate-900">실시간 실내 환경 센서</h2>
+                <p class="text-xs text-slate-500">micro:bit 온도(°C) 및 빛 센서(0~255) 모니터링</p>
+              </div>
+            </div>
+            <span id="sensorLastUpdated" class="text-[11px] font-mono text-slate-400">수신 대기 중</span>
+          </div>
+
+          <!-- 대형 센서 수치 카드 2열 -->
+          <div class="grid grid-cols-2 gap-3.5">
+            <!-- 온도 카드 -->
+            <div class="rounded-2xl p-4 bg-gradient-to-br from-orange-50 to-amber-50 border border-orange-100 shadow-clay-sm">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-orange-700">현재 온도</span>
+                <span class="text-lg">🔥</span>
+              </div>
+              <div class="mt-2 flex items-baseline gap-1">
+                <span id="tempValue" class="text-3xl sm:text-4xl font-extrabold text-slate-900 font-mono">--</span>
+                <span class="text-base font-bold text-orange-600">°C</span>
+              </div>
+              <p id="tempStatusDesc" class="text-[11px] text-orange-700/80 mt-1">데이터 수신 대기</p>
+            </div>
+
+            <!-- 빛 센서 카드 -->
+            <div class="rounded-2xl p-4 bg-gradient-to-br from-sky-50 to-indigo-50 border border-sky-100 shadow-clay-sm">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-sky-700">빛 밝기 (조도)</span>
+                <span class="text-lg">☀️</span>
+              </div>
+              <div class="mt-2 flex items-baseline gap-1">
+                <span id="lightValue" class="text-3xl sm:text-4xl font-extrabold text-slate-900 font-mono">--</span>
+                <span class="text-xs font-bold text-sky-600">/ 255</span>
+              </div>
+              <p id="lightStatusDesc" class="text-[11px] text-sky-700/80 mt-1">데이터 수신 대기</p>
+            </div>
+          </div>
+
+          <!-- 실시간 센서 추이 꺾은선 그래프 (Canvas) -->
+          <div class="bg-slate-50/90 rounded-2xl p-3.5 border border-slate-200/80 space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold text-slate-600">실시간 센서 변화 추이</span>
+              <div class="flex items-center gap-3 font-semibold">
+                <span class="flex items-center gap-1 text-orange-600"><span class="w-2.5 h-2.5 rounded-full bg-orange-500 inline-block"></span>온도(°C)</span>
+                <span class="flex items-center gap-1 text-sky-600"><span class="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block"></span>빛(÷10 환산)</span>
+              </div>
+            </div>
+            <div class="relative w-full h-44">
+              <canvas id="sensorChartCanvas" class="w-full h-full block"></canvas>
+            </div>
+          </div>
+
+          <!-- 마이크로비트 5x5 LED 현재 상태 미러링 뷰 -->
+          <div class="bg-slate-900 rounded-2xl p-4 text-white flex items-center justify-between gap-4">
+            <div class="space-y-1">
+              <span class="text-[11px] font-mono uppercase tracking-wider text-slate-400">micro:bit LED 미러링</span>
+              <p id="ledMirrorLabel" class="text-sm font-bold text-slate-100">대기 화면 (없음)</p>
+              <p id="lastSerialTx" class="text-[11px] font-mono text-emerald-400">TX: 준비 완료</p>
+            </div>
+            <!-- 5x5 LED 도트 그리드 -->
+            <div id="ledMatrixPreview" class="grid grid-cols-5 gap-1.5 p-2.5 bg-slate-800 rounded-xl border border-slate-700 shrink-0">
+              <!-- JS로 25개 도트 생성 -->
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- 3. 하단 수동 제어 및 계이름 연주 패드 -->
+    <section class="bg-white/85 backdrop-blur-md rounded-3xl p-5 sm:p-6 shadow-clay border border-white/80">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+
+        <!-- 좌측: 마이크로비트 LED 매트릭스 수동 제어 버튼 -->
+        <div class="lg:col-span-5 space-y-3">
+          <div class="flex items-center gap-2">
+            <span class="text-lg">💡</span>
+            <div>
+              <h3 class="text-base font-extrabold text-slate-900">마이크로비트 LED 제어</h3>
+              <p class="text-xs text-slate-500">버튼을 누르면 마이크로비트 LED 화면이 즉시 바뀝니다.</p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-3 gap-2">
+            <button onclick="sendLedControl('HEART')" class="py-2.5 px-3 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs sm:text-sm shadow-clay-sm active:scale-95 transition cursor-pointer">
+              ❤️ 하트
+            </button>
+            <button onclick="sendLedControl('SKULL')" class="py-2.5 px-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold text-xs sm:text-sm shadow-clay-sm active:scale-95 transition cursor-pointer">
+              💀 해골
+            </button>
+            <button onclick="sendLedControl('SOS')" class="py-2.5 px-3 rounded-2xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-bold text-xs sm:text-sm shadow-clay-sm active:scale-95 transition cursor-pointer">
+              🆘 SOS
+            </button>
+            <button onclick="sendLedControl('HAPPY')" class="py-2.5 px-3 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-xs sm:text-sm shadow-clay-sm active:scale-95 transition cursor-pointer">
+              😊 웃음
+            </button>
+            <button onclick="sendLedControl('CLEAR')" class="py-2.5 px-3 rounded-2xl bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 font-bold text-xs sm:text-sm shadow-clay-sm active:scale-95 transition cursor-pointer col-span-2 sm:col-span-1 lg:col-span-2">
+              🧹 화면 지우기
+            </button>
+          </div>
+        </div>
+
+        <!-- 우측: 1옥타브 계이름 연주 패드 -->
+        <div class="lg:col-span-7 space-y-3">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="text-lg">🎹</span>
+              <div>
+                <h3 class="text-base font-extrabold text-slate-900">계이름 연주 패드 (도 ~ 높은 도)</h3>
+                <p class="text-xs text-slate-500">건반을 누르면 브라우저와 마이크로비트 스피커로 음계가 연주됩니다.</p>
+              </div>
+            </div>
+            <span id="lastPlayedNoteBadge" class="text-xs font-mono font-bold px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-100">
+              음계 대기
+            </span>
+          </div>
+
+          <div id="pianoPadContainer" class="grid grid-cols-4 sm:grid-cols-8 gap-2">
+            <!-- JS로 8개 계이름 버튼 생성 -->
+          </div>
+        </div>
+
+      </div>
+    </section>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 모달 1: 연결 가이드 & MakeCode JavaScript 코드 복사 모달 -->
+  <!-- ===================================================================== -->
+  <div id="guideModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+      <!-- 모달 헤더 -->
+      <div class="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <span class="text-xl">📖</span>
+          <h3 class="text-lg font-extrabold text-slate-900">마이크로비트 연결 가이드 & MakeCode 코드</h3>
+        </div>
+        <button onclick="closeModal('guideModal')" class="w-8 h-8 rounded-full bg-slate-200/80 hover:bg-slate-300 text-slate-700 font-bold flex items-center justify-center cursor-pointer">✕</button>
+      </div>
+
+      <!-- 모달 바디 -->
+      <div class="p-6 overflow-y-auto space-y-5 text-sm text-slate-700">
+        <!-- 단계별 연결 순서 -->
+        <div class="bg-sky-50/80 rounded-2xl p-4 border border-sky-100 space-y-2">
+          <h4 class="font-extrabold text-sky-900">🚀 4단계 빠른 연결 방법</h4>
+          <ol class="list-decimal list-inside space-y-1 text-slate-700 text-xs sm:text-sm">
+            <li>아래 <strong>[MakeCode JS 코드 복사하기]</strong> 버튼을 클릭합니다.</li>
+            <li><a href="https://makecode.microbit.org/" target="_blank" rel="noopener" class="text-indigo-600 underline font-semibold">MakeCode 에디터</a>에서 새 프로젝트를 열고 상단 탭을 <strong>JavaScript</strong>로 전환한 뒤 붙여넣기(Ctrl+V) 합니다.</li>
+            <li>하단 <strong>[다운로드]</strong> 버튼을 눌러 USB로 연결된 마이크로비트에 코드를 저장합니다.</li>
+            <li>MakeCode 브라우저 탭의 시리얼 연결을 닫고, 본 대시보드 상단 <strong>[🔌 마이크로비트 연결]</strong> 버튼을 눌러 포트를 선택합니다.</li>
+          </ol>
+        </div>
+
+        <!-- MakeCode 코드 영역 -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-extrabold text-slate-900">MakeCode JavaScript 전체 코드 (115200 bps)</span>
+            <button onclick="copyMakeCodeSnippet()" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm active:scale-95 transition flex items-center gap-1.5 cursor-pointer">
+              <span>📋</span>
+              <span>MakeCode JS 코드 복사하기</span>
+            </button>
+          </div>
+          <pre class="bg-slate-900 text-emerald-300 rounded-2xl p-4 text-xs font-mono overflow-x-auto leading-relaxed border border-slate-700"><code id="makeCodeBlock"></code></pre>
+        </div>
+      </div>
+
+      <!-- 모달 푸터 -->
+      <div class="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end">
+        <button onclick="closeModal('guideModal')" class="px-5 py-2 rounded-xl bg-slate-800 text-white font-bold text-sm hover:bg-slate-900 cursor-pointer">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 모달 2: 오류 발생 시 문제 해결 안내 (Troubleshooting) 모달 -->
+  <!-- ===================================================================== -->
+  <div id="troubleshootModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+      <!-- 모달 헤더 -->
+      <div class="px-6 py-4 bg-rose-50/70 border-b border-rose-100 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <span class="text-xl">🛠️</span>
+          <h3 class="text-lg font-extrabold text-slate-900">자주 발생하는 오류 및 해결 방법</h3>
+        </div>
+        <button onclick="closeModal('troubleshootModal')" class="w-8 h-8 rounded-full bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold flex items-center justify-center cursor-pointer">✕</button>
+      </div>
+
+      <!-- 모달 바디 -->
+      <div class="p-6 overflow-y-auto space-y-3 text-sm">
+        <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+          <h4 class="font-extrabold text-slate-900">1. [마이크로비트 연결]을 눌러도 포트가 안 보이거나 연결 실패할 때</h4>
+          <ul class="list-disc list-inside text-xs sm:text-sm text-slate-600 space-y-1">
+            <li><strong>데이터 전송용 USB 케이블</strong>인지 확인하세요. (충전 전용 케이블은 인식되지 않습니다.)</li>
+            <li>반드시 <strong>Chrome 또는 Edge 브라우저</strong>를 사용해야 합니다. (Safari, Firefox는 Web Serial 미지원)</li>
+            <li>다른 탭(MakeCode 웹사이트 등)에서 이미 마이크로비트에 연결되어 있으면 포트가 잠깁니다. MakeCode 탭을 닫고 다시 시도하세요.</li>
+          </ul>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+          <h4 class="font-extrabold text-slate-900">2. 티처블머신 모델이 불러와지지 않거나 판정이 안 될 때</h4>
+          <ul class="list-disc list-inside text-xs sm:text-sm text-slate-600 space-y-1">
+            <li>티처블머신에서 <strong>[내 모델 업로드(Upload my model)]</strong> 후 발급된 공유 링크인지 확인하세요.</li>
+            <li>학습시킨 클래스 이름이 정확히 <code class="bg-slate-200 px-1.5 py-0.5 rounded font-mono text-xs">가족1</code>, <code class="bg-slate-200 px-1.5 py-0.5 rounded font-mono text-xs">가족2</code>, <code class="bg-slate-200 px-1.5 py-0.5 rounded font-mono text-xs">친구</code>, <code class="bg-slate-200 px-1.5 py-0.5 rounded font-mono text-xs">배경</code>으로 되어 있는지 확인하세요.</li>
+          </ul>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+          <h4 class="font-extrabold text-slate-900">3. 웹캠이나 음성 인식("도와줘", "119")이 작동하지 않을 때</h4>
+          <ul class="list-disc list-inside text-xs sm:text-sm text-slate-600 space-y-1">
+            <li>브라우저 주소창 왼쪽 자물쇠/설정 아이콘을 눌러 <strong>카메라 및 마이크 권한을 [허용]</strong>으로 변경하세요.</li>
+            <li>보안 정책상 <code class="bg-slate-200 px-1.5 py-0.5 rounded font-mono text-xs">file://</code> 경로에서는 음성 인식이 제한될 수 있습니다. <strong>HTTPS 웹사이트 또는 VS Code Live Server(localhost)</strong>에서 실행하세요.</li>
+          </ul>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+          <h4 class="font-extrabold text-slate-900">4. 온도/빛 센서 그래프가 멈춰 있거나 LED가 안 바뀔 때</h4>
+          <ul class="list-disc list-inside text-xs sm:text-sm text-slate-600 space-y-1">
+            <li>MakeCode 코드에서 통신 속도가 <code class="bg-slate-200 px-1.5 py-0.5 rounded font-mono text-xs">BaudRate115200</code>으로 설정되어 있는지 확인하세요.</li>
+            <li>하드웨어가 없다면 상단 <strong>[🧪 가상 모드]</strong> 버튼을 켜서 모든 센서 그래프와 제어를 즉시 체험할 수 있습니다.</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- 모달 푸터 -->
+      <div class="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end">
+        <button onclick="closeModal('troubleshootModal')" class="px-5 py-2 rounded-xl bg-slate-800 text-white font-bold text-sm hover:bg-slate-900 cursor-pointer">확인</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 애플리케이션 핵심 JavaScript 로직 -->
+  <!-- ===================================================================== -->
+  <script>
+    // =========================================================================
+    // 1. 전역 상태 변수, 상수 (계이름, LED 패턴, MakeCode JS 코드)
+    // =========================================================================
+    const appState = {
+      port: null,
+      reader: null,
+      writer: null,
+      isConnected: false,
+      readLoopActive: false,
+
+      isSimulated: false,
+      simTimer: null,
+      isWebAudioMuted: false,
+
+      tmModel: null,
+      tmWebcam: null,
+      tmCameraReady: false,
+      isAccessControlRunning: false,
+      accessScanInterval: null,
+      accessCountdownInterval: null,
+      secondsUntilNextScan: 10,
+      lastAccessCommand: '',
+      lastAccessSentAt: 0,
+
+      recognition: null,
+      isListeningSpeech: false,
+      isSosActive: false,
+      sosAlarmInterval: null,
+
+      sensorHistory: [],
+    };
+
+    // 1옥타브 계이름 데이터 (도 ~ 높은 도)
+    const SOLFEGE_NOTES = [
+      { label: '도', code: 'C4', freq: 261.63, color: 'from-rose-50 to-rose-100 border-rose-200 text-rose-800' },
+      { label: '레', code: 'D4', freq: 293.66, color: 'from-orange-50 to-orange-100 border-orange-200 text-orange-800' },
+      { label: '미', code: 'E4', freq: 329.63, color: 'from-amber-50 to-amber-100 border-amber-200 text-amber-800' },
+      { label: '파', code: 'F4', freq: 349.23, color: 'from-emerald-50 to-emerald-100 border-emerald-200 text-emerald-800' },
+      { label: '솔', code: 'G4', freq: 392.00, color: 'from-teal-50 to-teal-100 border-teal-200 text-teal-800' },
+      { label: '라', code: 'A4', freq: 440.00, color: 'from-sky-50 to-sky-100 border-sky-200 text-sky-800' },
+      { label: '시', code: 'B4', freq: 493.88, color: 'from-indigo-50 to-indigo-100 border-indigo-200 text-indigo-800' },
+      { label: '높은 도', code: 'C5', freq: 523.25, color: 'from-purple-50 to-purple-100 border-purple-200 text-purple-800' },
+    ];
+
+    // 5x5 LED 도트 매트릭스 미러링 패턴 (25칸)
+    const LED_PATTERNS = {
+      HEART: [
+        0, 1, 0, 1, 0,
+        1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1,
+        0, 1, 1, 1, 0,
+        0, 0, 1, 0, 0,
+      ],
+      SKULL: [
+        0, 1, 1, 1, 0,
+        1, 0, 1, 0, 1,
+        1, 1, 1, 1, 1,
+        0, 1, 1, 1, 0,
+        0, 1, 0, 1, 0,
+      ],
+      SOS: [
+        1, 1, 1, 0, 1,
+        1, 0, 0, 0, 1,
+        1, 1, 1, 0, 1,
+        0, 0, 1, 0, 0,
+        1, 1, 1, 0, 1,
+      ],
+      HAPPY: [
+        0, 0, 0, 0, 0,
+        0, 1, 0, 1, 0,
+        0, 0, 0, 0, 0,
+        1, 0, 0, 0, 1,
+        0, 1, 1, 1, 0,
+      ],
+      CLEAR: Array(25).fill(0),
+    };
+
+    // MakeCode JavaScript 표준 펌웨어 코드 (115200 bps)
+    const MAKECODE_JS_SOURCE = [
+      'serial.redirectToUSB()',
+      'serial.setBaudRate(BaudRate.BaudRate115200)',
+      'basic.showIcon(IconNames.SmallDiamond)',
+      '',
+      '// 2초마다 온도(°C)와 빛 센서(0~255) 값을 JSON 형태로 전송',
+      'basic.forever(function () {',
+      '    let temp = input.temperature()',
+      '    let light = input.lightLevel()',
+      '    serial.writeLine("{\\"temp\\":" + temp + ",\\"light\\":" + light + "}")',
+      '    basic.pause(2000)',
+      '})',
+      '',
+      '// 웹 대시보드에서 보낸 제어 명령 수신 처리',
+      'serial.onDataReceived(serial.delimiters(Delimiters.NewLine), function () {',
+      '    let cmd = serial.readUntil(serial.delimiters(Delimiters.NewLine)).trim()',
+      '    if (cmd == "PASS" || cmd == "LED:HEART") {',
+      '        basic.showIcon(IconNames.Heart)',
+      '        music.playTone(523, music.beat(BeatFraction.Eighth))',
+      '        music.playTone(659, music.beat(BeatFraction.Eighth))',
+      '        music.playTone(784, music.beat(BeatFraction.Quarter))',
+      '    } else if (cmd == "DENY" || cmd == "LED:SKULL") {',
+      '        basic.showIcon(IconNames.Skull)',
+      '        music.playTone(220, music.beat(BeatFraction.Quarter))',
+      '    } else if (cmd == "SOS" || cmd == "LED:SOS") {',
+      '        music.playTone(880, music.beat(BeatFraction.Quarter))',
+      '        basic.showString("SOS")',
+      '    } else if (cmd == "LED:HAPPY") {',
+      '        basic.showIcon(IconNames.Happy)',
+      '    } else if (cmd == "LED:CLEAR") {',
+      '        basic.clearScreen()',
+      '    } else if (cmd.substr(0, 5) == "NOTE:") {',
+      '        let freq = parseFloat(cmd.substr(5))',
+      '        if (freq > 0) {',
+      '            music.playTone(freq, music.beat(BeatFraction.Quarter))',
+      '        }',
+      '    }',
+      '})',
+    ].join('\n');
+
+    // =========================================================================
+    // 2. 초기 UI 렌더링 및 이벤트 바인딩
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      // 1) 5x5 LED 미러링 그리드 생성
+      const ledGrid = document.getElementById('ledMatrixPreview');
+      if (ledGrid) {
+        ledGrid.innerHTML = '';
+        for (let i = 0; i < 25; i++) {
+          const dot = document.createElement('div');
+          dot.className = 'led-dot led-off w-3 h-3 rounded-full';
+          ledGrid.appendChild(dot);
+        }
+      }
+
+      // 2) 하단 8개 계이름 피아노 버튼 생성
+      const pianoContainer = document.getElementById('pianoPadContainer');
+      if (pianoContainer) {
+        pianoContainer.innerHTML = '';
+        SOLFEGE_NOTES.forEach((note) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `piano-key py-3 px-2 rounded-2xl bg-gradient-to-b ${note.color} border font-extrabold text-sm shadow-clay-sm flex flex-col items-center justify-center gap-0.5 cursor-pointer select-none`;
+          btn.innerHTML = `
+            <span>${note.label}</span>
+            <span class="text-[10px] font-mono opacity-70">${note.code}</span>
+          `;
+          btn.addEventListener('click', () => handleNotePlay(note));
+          pianoContainer.appendChild(btn);
+        });
+      }
+
+      // 3) MakeCode 코드 블록 채우기
+      const codeEl = document.getElementById('makeCodeBlock');
+      if (codeEl) {
+        codeEl.textContent = MAKECODE_JS_SOURCE;
+      }
+
+      // 4) 초기 빈 센서 차트 그리기
+      drawSensorChart();
+      window.addEventListener('resize', drawSensorChart);
+    });
+
+    // =========================================================================
+    // 3. Web Serial 통신 (마이크로비트 연결 / 해제 / 데이터 송수신)
+    // =========================================================================
+    async function toggleSerialConnection() {
+      if (appState.isConnected) {
+        await disconnectSerial();
+      } else {
+        await connectSerial();
+      }
+    }
+
+    async function connectSerial() {
+      if (!('serial' in navigator)) {
+        showToast('이 브라우저는 Web Serial API를 지원하지 않습니다. Chrome 또는 Edge 브라우저를 사용해주세요.', 'error');
+        return;
+      }
+
+      try {
+        const port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 115200 });
+
+        appState.port = port;
+        appState.isConnected = true;
+        updateConnectionUI(true);
+        showToast('마이크로비트가 성공적으로 연결되었습니다! (115200 bps)', 'success');
+
+        // Writer 설정
+        const textEncoder = new TextEncoderStream();
+        textEncoder.readable.pipeTo(port.writable);
+        appState.writer = textEncoder.writable.getWriter();
+
+        // Reader 루프 시작
+        readSerialLoop(port);
+      } catch (err) {
+        console.error('Serial connect error:', err);
+        if (err.name !== 'NotFoundError') {
+          showToast('마이크로비트 연결 실패: 다른 탭(MakeCode 등)에서 연결 중인지 확인해주세요.', 'error');
+        }
+      }
+    }
+
+    async function disconnectSerial() {
+      appState.readLoopActive = false;
+
+      try {
+        if (appState.reader) {
+          await appState.reader.cancel();
+          appState.reader.releaseLock();
+          appState.reader = null;
+        }
+      } catch (e) {}
+
+      try {
+        if (appState.writer) {
+          appState.writer.releaseLock();
+          appState.writer = null;
+        }
+      } catch (e) {}
+
+      try {
+        if (appState.port) {
+          await appState.port.close();
+          appState.port = null;
+        }
+      } catch (e) {}
+
+      appState.isConnected = false;
+      updateConnectionUI(false);
+      showToast('마이크로비트 연결이 해제되었습니다.', 'info');
+    }
+
+    async function readSerialLoop(port) {
+      appState.readLoopActive = true;
+      const textDecoder = new TextDecoderStream();
+      const readableStreamClosed = port.readable.pipeTo(textDecoder.writable);
+      const reader = textDecoder.readable.getReader();
+      appState.reader = reader;
+
+      let lineBuffer = '';
+
+      try {
+        while (appState.readLoopActive) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) {
+            lineBuffer += value;
+            const lines = lineBuffer.split('\n');
+            lineBuffer = lines.pop() || '';
+            for (const rawLine of lines) {
+              const trimmed = rawLine.trim();
+              if (trimmed) parseSerialTelemetry(trimmed);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Serial read interrupted:', err);
+      } finally {
+        try {
+          reader.releaseLock();
+        } catch (e) {}
+        await readableStreamClosed.catch(() => {});
+        if (appState.isConnected) {
+          await disconnectSerial();
+        }
+      }
+    }
+
+    function parseSerialTelemetry(line) {
+      try {
+        // JSON 형식: {"temp":24,"light":128}
+        if (line.startsWith('{') && line.endsWith('}')) {
+          const data = JSON.parse(line);
+          if (typeof data.temp === 'number' && typeof data.light === 'number') {
+            updateSensorDashboard(data.temp, data.light);
+            return;
+          }
+        }
+        // KEY:VALUE 형식 지원 (예: TEMP:24,LIGHT:128)
+        const tempMatch = line.match(/TEMP[:=](\d+(\.\d+)?)/i);
+        const lightMatch = line.match(/LIGHT[:=](\d+)/i);
+        if (tempMatch && lightMatch) {
+          updateSensorDashboard(parseFloat(tempMatch[1]), parseInt(lightMatch[1], 10));
+        }
+      } catch (err) {
+        console.debug('Unparsed serial line:', line);
+      }
+    }
+
+    async function sendSerialCommand(commandStr) {
+      const txEl = document.getElementById('lastSerialTx');
+      if (txEl) {
+        txEl.textContent = `TX: ${commandStr}`;
+      }
+
+      if (!appState.isConnected || !appState.writer) {
+        return;
+      }
+
+      try {
+        await appState.writer.write(commandStr + '\n');
+      } catch (err) {
+        console.error('Serial write error:', err);
+        showToast('명령 전송 중 시리얼 오류가 발생했습니다.', 'error');
+      }
+    }
+
+    function updateConnectionUI(connected) {
+      const btn = document.getElementById('serialToggleBtn');
+      const btnIcon = document.getElementById('serialBtnIcon');
+      const btnText = document.getElementById('serialBtnText');
+      const badge = document.getElementById('connectionBadge');
+      const dot = document.getElementById('connectionDot');
+      const statusText = document.getElementById('connectionStatusText');
+
+      if (connected) {
+        btn.className = 'px-4 py-2.5 rounded-2xl font-bold text-sm text-white bg-rose-600 hover:bg-rose-700 active:scale-95 transition shadow-clay-sm flex items-center gap-2 cursor-pointer';
+        btnIcon.textContent = '🔴';
+        btnText.textContent = '연결 끊음';
+        badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200';
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
+        statusText.textContent = '연결됨 (USB)';
+      } else {
+        btn.className = 'px-4 py-2.5 rounded-2xl font-bold text-sm text-white bg-indigo-600 hover:bg-indigo-700 active:scale-95 transition shadow-clay-sm flex items-center gap-2 cursor-pointer';
+        btnIcon.textContent = '🔌';
+        btnText.textContent = '마이크로비트 연결';
+        badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200';
+        dot.className = 'w-2 h-2 rounded-full bg-slate-400';
+        statusText.textContent = '연결 끊음';
+      }
+    }
+
+    // 가상 시뮬레이션 모드 토글
+    function toggleSimulationMode() {
+      appState.isSimulated = !appState.isSimulated;
+      const btn = document.getElementById('simToggleBtn');
+      const btnText = document.getElementById('simBtnText');
+
+      if (appState.isSimulated) {
+        btn.className = 'px-3.5 py-2.5 rounded-2xl font-bold text-xs sm:text-sm bg-amber-500 text-white border border-amber-600 hover:bg-amber-600 active:scale-95 transition flex items-center gap-1.5 cursor-pointer shadow-sm';
+        btnText.textContent = '가상 모드: ON';
+        showToast('가상 시뮬레이션 모드가 켜졌습니다. 2초마다 가상 센서 데이터가 생성됩니다.', 'success');
+
+        // 즉시 1회 업데이트 후 2초 주기 생성
+        const emitMock = () => {
+          const mockTemp = Math.floor(21 + Math.random() * 6);
+          const mockLight = Math.floor(90 + Math.random() * 120);
+          updateSensorDashboard(mockTemp, mockLight);
+        };
+        emitMock();
+        appState.simTimer = setInterval(emitMock, 2000);
+      } else {
+        btn.className = 'px-3.5 py-2.5 rounded-2xl font-semibold text-xs sm:text-sm bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 active:scale-95 transition flex items-center gap-1.5 cursor-pointer';
+        btnText.textContent = '가상 모드: OFF';
+        if (appState.simTimer) {
+          clearInterval(appState.simTimer);
+          appState.simTimer = null;
+        }
+        showToast('가상 시뮬레이션 모드가 꺼졌습니다.', 'info');
+      }
+    }
+
+    // =========================================================================
+    // 4. Web Audio API 사운드 효과 & 웹 소리 음소거 토글
+    // =========================================================================
+    let sharedAudioCtx = null;
+
+    function getAudioContext() {
+      if (!sharedAudioCtx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          sharedAudioCtx = new AudioCtx();
+        }
+      }
+      if (sharedAudioCtx && sharedAudioCtx.state === 'suspended') {
+        sharedAudioCtx.resume().catch(() => {});
+      }
+      return sharedAudioCtx;
+    }
+
+    function toggleWebAudioMute() {
+      appState.isWebAudioMuted = !appState.isWebAudioMuted;
+      const btn = document.getElementById('muteToggleBtn');
+      const icon = document.getElementById('muteBtnIcon');
+      const text = document.getElementById('muteBtnText');
+
+      if (appState.isWebAudioMuted) {
+        btn.className = 'px-3.5 py-2.5 rounded-2xl font-semibold text-xs sm:text-sm bg-slate-200 text-slate-500 border border-slate-300 hover:bg-slate-300 active:scale-95 transition flex items-center gap-1.5 cursor-pointer';
+        icon.textContent = '🔇';
+        text.textContent = '웹 소리 꺼짐';
+        if ('speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+        }
+        showToast('웹 브라우저 사운드가 음소거되었습니다. (마이크로비트 소리는 유지)', 'info');
+      } else {
+        btn.className = 'px-3.5 py-2.5 rounded-2xl font-semibold text-xs sm:text-sm bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 active:scale-95 transition flex items-center gap-1.5 cursor-pointer';
+        icon.textContent = '🔊';
+        text.textContent = '웹 소리 켜짐';
+        showToast('웹 브라우저 사운드가 켜졌습니다.', 'info');
+      }
+    }
+
+    function playTone(freq, duration = 0.25, type = 'sine', volume = 0.2) {
+      if (appState.isWebAudioMuted) return;
+      const ctx = getAudioContext();
+      if (!ctx) return;
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, ctx.currentTime);
+
+      gain.gain.setValueAtTime(volume, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start();
+      osc.stop(ctx.currentTime + duration);
+    }
+
+    function playWelcomeMelody() {
+      if (appState.isWebAudioMuted) return;
+      const notes = [523.25, 659.25, 783.99, 1046.5]; // 도-미-솔-높은도
+      notes.forEach((freq, idx) => {
+        setTimeout(() => playTone(freq, 0.22, 'triangle', 0.22), idx * 130);
+      });
+    }
+
+    function playDenyBeep() {
+      if (appState.isWebAudioMuted) return;
+      playTone(220, 0.22, 'sawtooth', 0.2);
+      setTimeout(() => playTone(185, 0.3, 'sawtooth', 0.2), 240);
+    }
+
+    function playSosAlarmAndVoice() {
+      if (appState.isWebAudioMuted) return;
+      // 사이렌 비프음
+      playTone(880, 0.25, 'square', 0.18);
+      setTimeout(() => playTone(660, 0.25, 'square', 0.18), 260);
+      setTimeout(() => playTone(880, 0.25, 'square', 0.18), 520);
+
+      // 한국어 TTS "경고" 음성 출력
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance('경고! 긴급 상황이 감지되었습니다.');
+        utter.lang = 'ko-KR';
+        utter.rate = 1.1;
+        utter.pitch = 1.1;
+        window.speechSynthesis.speak(utter);
+      }
+    }
+
+    // =========================================================================
+    // 5. 티처블머신 (Teachable Machine) 이미지 인식 및 출입 통제 (10초 주기)
+    // =========================================================================
+    async function initTeachableMachine() {
+      let baseUrl = document.getElementById('tmModelUrlInput').value.trim();
+      if (!baseUrl) {
+        showToast('티처블머신 모델 URL을 입력해주세요.', 'warning');
+        return;
+      }
+      if (!baseUrl.endsWith('/')) {
+        baseUrl += '/';
+        document.getElementById('tmModelUrlInput').value = baseUrl;
+      }
+
+      const btn = document.getElementById('loadTmBtn');
+      btn.disabled = true;
+      btn.textContent = '모델 불러오는 중...';
+
+      try {
+        const modelURL = baseUrl + 'model.json';
+        const metadataURL = baseUrl + 'metadata.json';
+
+        appState.tmModel = await tmImage.load(modelURL, metadataURL);
+
+        // 웹캠 설정 (미리보기 프레임만 부드럽게 갱신, 판별은 실행 버튼 ON 시 10초마다 수행)
+        const flip = true;
+        appState.tmWebcam = new tmImage.Webcam(320, 320, flip);
+        await appState.tmWebcam.setup();
+        await appState.tmWebcam.play();
+
+        const container = document.getElementById('webcamContainer');
+        container.innerHTML = '';
+        container.appendChild(appState.tmWebcam.canvas);
+
+        const badge = document.getElementById('webcamLiveBadge');
+        badge.classList.remove('hidden');
+        badge.textContent = appState.isAccessControlRunning ? '● 10초 주기 감지 ON' : '● READY (대기 중)';
+
+        appState.tmCameraReady = true;
+        btn.textContent = '모델 및 웹캠 준비됨';
+        btn.className = 'px-4 py-2.5 rounded-2xl bg-slate-700 text-white font-bold text-sm shrink-0';
+        showToast('모델 및 웹캠 준비 완료! [출입통제 실행] 버튼을 누르면 10초마다 판별합니다.', 'success');
+
+        window.requestAnimationFrame(webcamPreviewLoop);
+      } catch (err) {
+        console.error('TM load error:', err);
+        btn.disabled = false;
+        btn.textContent = '모델 불러오기 & 웹캠 준비';
+        showToast('모델 로딩 또는 웹캠 권한에 실패했습니다. URL과 카메라 권한을 확인하세요.', 'error');
+      }
+    }
+
+    // 웹캠 화면 렌더링 전용 루프 (출입 판정 추론은 실행하지 않음)
+    function webcamPreviewLoop() {
+      if (!appState.tmCameraReady || !appState.tmWebcam) return;
+      appState.tmWebcam.update();
+      window.requestAnimationFrame(webcamPreviewLoop);
+    }
+
+    // 출입통제 실행 통제 토글 버튼 핸들러 (ON 시 즉시 1회 + 10초마다 판별)
+    function toggleAccessControlExecution() {
+      if (appState.isAccessControlRunning) {
+        stopAccessControlExecution();
+      } else {
+        startAccessControlExecution();
+      }
+    }
+
+    function startAccessControlExecution() {
+      if (!appState.tmCameraReady || !appState.tmModel || !appState.tmWebcam) {
+        showToast('먼저 티처블머신 모델 URL을 입력하고 [모델 불러오기 & 웹캠 준비]를 눌러주세요.', 'warning');
+        return;
+      }
+
+      appState.isAccessControlRunning = true;
+      updateAccessControlToggleUI();
+      showToast('출입통제 실행 시작: 지금 즉시 1회 판별 후 10초마다 카메라가 작동합니다.', 'success');
+
+      // 1) 버튼 누른 즉시 1회 출입 판별 실행
+      runSingleCameraClassification();
+
+      // 2) 카운트다운 및 10초 주기 타이머 설정
+      appState.secondsUntilNextScan = 10;
+      updateScanCountdownBadge();
+
+      appState.accessCountdownInterval = setInterval(() => {
+        if (!appState.isAccessControlRunning) return;
+        appState.secondsUntilNextScan -= 1;
+        if (appState.secondsUntilNextScan <= 0) {
+          appState.secondsUntilNextScan = 10;
+        }
+        updateScanCountdownBadge();
+      }, 1000);
+
+      appState.accessScanInterval = setInterval(() => {
+        if (!appState.isAccessControlRunning) return;
+        runSingleCameraClassification();
+      }, 10000);
+    }
+
+    function stopAccessControlExecution() {
+      appState.isAccessControlRunning = false;
+
+      if (appState.accessScanInterval) {
+        clearInterval(appState.accessScanInterval);
+        appState.accessScanInterval = null;
+      }
+      if (appState.accessCountdownInterval) {
+        clearInterval(appState.accessCountdownInterval);
+        appState.accessCountdownInterval = null;
+      }
+
+      updateAccessControlToggleUI();
+      showToast('출입통제 실행이 중지(OFF)되었습니다.', 'info');
+    }
+
+    function updateAccessControlToggleUI() {
+      const btn = document.getElementById('accessControlToggleBtn');
+      const btnText = document.getElementById('accessControlBtnText');
+      const badge = document.getElementById('scanCountdownBadge');
+      const liveBadge = document.getElementById('webcamLiveBadge');
+
+      if (appState.isAccessControlRunning) {
+        btn.className = 'px-4 py-2.5 rounded-xl font-extrabold text-xs sm:text-sm bg-emerald-600 hover:bg-emerald-700 text-white shadow-clay-sm active:scale-95 transition flex items-center gap-2 cursor-pointer';
+        btnText.textContent = '출입통제 실행: ON (10초 주기 감지 중)';
+        liveBadge.className = 'absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-600/95 text-white tracking-wider';
+        liveBadge.textContent = '● 10초 주기 감지 ON';
+        updateScanCountdownBadge();
+      } else {
+        btn.className = 'px-4 py-2.5 rounded-xl font-extrabold text-xs sm:text-sm bg-slate-700 hover:bg-slate-800 text-white shadow-clay-sm active:scale-95 transition flex items-center gap-2 cursor-pointer';
+        btnText.textContent = '출입통제 실행: OFF (대기 중)';
+        badge.className = 'px-3 py-1.5 rounded-xl text-xs font-mono font-bold bg-white text-slate-600 border border-slate-200 shadow-sm';
+        badge.textContent = '⏸️ 대기 중 (버튼을 눌러 시작)';
+        if (appState.tmCameraReady) {
+          liveBadge.className = 'absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-700/90 text-white tracking-wider';
+          liveBadge.textContent = '● READY (대기 중)';
+        }
+      }
+    }
+
+    function updateScanCountdownBadge() {
+      const badge = document.getElementById('scanCountdownBadge');
+      if (!appState.isAccessControlRunning) return;
+      badge.className = 'px-3 py-1.5 rounded-xl text-xs font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-sm';
+      badge.textContent = `⏱️ 다음 카메라 스캔까지 ${appState.secondsUntilNextScan}초...`;
+    }
+
+    // 10초마다 호출되는 단일 프레임 카메라 판별 함수
+    async function runSingleCameraClassification() {
+      if (!appState.isAccessControlRunning || !appState.tmModel || !appState.tmWebcam) return;
+      try {
+        appState.tmWebcam.update();
+        const predictions = await appState.tmModel.predict(appState.tmWebcam.canvas);
+        processPredictions(predictions);
+      } catch (err) {
+        console.error('Camera classification error:', err);
+      }
+    }
+
+    // 수동 클래스 테스트 버튼용
+    function simulateClassDetection(className, confidence) {
+      const mockPredictions = [
+        { className: '가족1', probability: className === '가족1' ? confidence : 0.01 },
+        { className: '가족2', probability: className === '가족2' ? confidence : 0.01 },
+        { className: '친구', probability: className === '친구' ? confidence : 0.01 },
+        { className: '배경', probability: className === '배경' ? confidence : 0.01 },
+      ];
+      processPredictions(mockPredictions);
+    }
+
+    function processPredictions(predictions) {
+      // 1. 확률 게이지 바 업데이트
+      const listEl = document.getElementById('predictionList');
+      listEl.innerHTML = '';
+
+      let topClass = null;
+      let topProb = 0;
+
+      predictions.forEach((p) => {
+        const pct = Math.round(p.probability * 100);
+        if (p.probability > topProb) {
+          topProb = p.probability;
+          topClass = p.className.trim();
+        }
+
+        const isPassGroup = topClass === '가족1' || topClass === '가족2' || p.className.includes('가족');
+        const barColor = p.className.includes('가족')
+          ? 'bg-emerald-500'
+          : p.className.includes('친구')
+            ? 'bg-rose-500'
+            : 'bg-slate-500';
+
+        const row = document.createElement('div');
+        row.className = 'space-y-1';
+        row.innerHTML = `
+          <div class="flex justify-between text-xs font-semibold">
+            <span>${p.className}</span>
+            <span class="font-mono text-slate-600">${pct}%</span>
+          </div>
+          <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+            <div class="h-full ${barColor} rounded-full transition-all duration-150" style="width: ${pct}%"></div>
+          </div>
+        `;
+        listEl.appendChild(row);
+      });
+
+      // 2. 임계값(85%) 이상일 때 출입 통제 로직 실행
+      if (!topClass || topProb < 0.85) return;
+
+      const banner = document.getElementById('accessResultBanner');
+      const titleEl = document.getElementById('accessResultText');
+      const subEl = document.getElementById('accessResultSub');
+
+      const now = Date.now();
+      const isFamily = topClass === '가족1' || topClass === '가족2';
+      const isRestricted = topClass === '친구' || topClass === '배경';
+
+      if (isFamily) {
+        banner.className = 'rounded-2xl p-4 bg-emerald-50 border-2 border-emerald-400 text-center transition-all duration-200 shadow-sm';
+        titleEl.className = 'text-xl sm:text-2xl font-extrabold text-emerald-700 mt-1';
+        titleEl.textContent = `✅ 통과 (${topClass} 환영합니다!)`;
+        subEl.className = 'text-xs text-emerald-700 mt-0.5 font-medium';
+        subEl.textContent = `인식 신뢰도 ${Math.round(topProb * 100)}% · 마이크로비트 하트 표시 및 멜로디 재생`;
+
+        // 중복 전송 디바운스 (상태 변경 시 또는 3초 경과 시)
+        if (appState.lastAccessCommand !== `PASS:${topClass}` || now - appState.lastAccessSentAt > 3000) {
+          appState.lastAccessCommand = `PASS:${topClass}`;
+          appState.lastAccessSentAt = now;
+          updateLedMatrixUI('HEART', '하트 (출입 통과)');
+          playWelcomeMelody();
+          sendSerialCommand('PASS');
+        }
+      } else if (isRestricted) {
+        banner.className = 'rounded-2xl p-4 bg-rose-50 border-2 border-rose-400 text-center transition-all duration-200 shadow-sm';
+        titleEl.className = 'text-xl sm:text-2xl font-extrabold text-rose-700 mt-1';
+        titleEl.textContent = `⛔ 통과 안됨 (${topClass} 감지)`;
+        subEl.className = 'text-xs text-rose-700 mt-0.5 font-medium';
+        subEl.textContent = `인식 신뢰도 ${Math.round(topProb * 100)}% · 마이크로비트 해골 표시`;
+
+        const smartAlarmOnlyFriend = document.getElementById('smartAlarmCheckbox').checked;
+
+        if (appState.lastAccessCommand !== `DENY:${topClass}` || now - appState.lastAccessSentAt > 3000) {
+          appState.lastAccessCommand = `DENY:${topClass}`;
+          appState.lastAccessSentAt = now;
+          updateLedMatrixUI('SKULL', `해골 (${topClass} 제한)`);
+          sendSerialCommand('DENY');
+
+          // 배경 상태 무한 소음 방지 옵션 적용
+          if (!smartAlarmOnlyFriend || topClass === '친구') {
+            playDenyBeep();
+          }
+        }
+      }
+    }
+
+    // =========================================================================
+    // 6. 음성 인식 (Web Speech API) 및 SOS 긴급 경보
+    // =========================================================================
+    function toggleSpeechRecognition() {
+      if (appState.isListeningSpeech) {
+        stopSpeechRecognition();
+      } else {
+        startSpeechRecognition();
+      }
+    }
+
+    function startSpeechRecognition() {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        showToast('이 브라우저는 음성 인식을 지원하지 않습니다. Chrome 브라우저를 사용해주세요.', 'error');
+        return;
+      }
+
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'ko-KR';
+      recognition.continuous = true;
+      recognition.interimResults = true;
+
+      recognition.onstart = () => {
+        appState.isListeningSpeech = true;
+        document.getElementById('speechToggleBtn').textContent = '⏹️ 음성 감지 중지';
+        document.getElementById('speechToggleBtn').className = 'px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-clay-sm transition cursor-pointer';
+        document.getElementById('micStatusDot').className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping shrink-0';
+        document.getElementById('speechTranscript').textContent = '듣고 있습니다... ("도와줘" 또는 "119"라고 말해보세요)';
+      };
+
+      recognition.onresult = (event) => {
+        let transcript = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          transcript += event.results[i][0].transcript;
+        }
+        const cleanText = transcript.trim();
+        if (cleanText) {
+          document.getElementById('speechTranscript').textContent = `인식된 음성: "${cleanText}"`;
+          const normalized = cleanText.replace(/\s+/g, '');
+          if (normalized.includes('도와줘') || normalized.includes('119') || normalized.includes('일일구')) {
+            triggerEmergencySOS(`음성 키워드 감지: "${cleanText}"`);
+          }
+        }
+      };
+
+      recognition.onerror = (event) => {
+        console.warn('Speech recognition error:', event.error);
+        if (event.error === 'not-allowed') {
+          showToast('마이크 권한이 차단되었습니다. 브라우저 설정에서 허용해주세요.', 'error');
+          stopSpeechRecognition();
+        }
+      };
+
+      recognition.onend = () => {
+        // 사용자가 중지하지 않았으면 자동 재시작하여 연속 감지 유지
+        if (appState.isListeningSpeech) {
+          try {
+            recognition.start();
+          } catch (e) {}
+        }
+      };
+
+      appState.recognition = recognition;
+      try {
+        recognition.start();
+      } catch (e) {
+        showToast('음성 인식을 시작할 수 없습니다.', 'error');
+      }
+    }
+
+    function stopSpeechRecognition() {
+      appState.isListeningSpeech = false;
+      if (appState.recognition) {
+        appState.recognition.stop();
+        appState.recognition = null;
+      }
+      document.getElementById('speechToggleBtn').textContent = '🎤 음성 감지 시작';
+      document.getElementById('speechToggleBtn').className = 'px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-clay-sm transition cursor-pointer';
+      document.getElementById('micStatusDot').className = 'w-2.5 h-2.5 rounded-full bg-slate-400 shrink-0';
+      document.getElementById('speechTranscript').textContent = '음성 인식이 중지되었습니다.';
+    }
+
+    function triggerEmergencySOS(reasonText) {
+      document.getElementById('sosTriggerReason').textContent = reasonText;
+      document.getElementById('sosBanner').classList.remove('hidden');
+      document.body.classList.add('sos-active-screen');
+
+      updateLedMatrixUI('SOS', 'SOS 긴급 경보 발령!');
+      sendSerialCommand('SOS');
+
+      if (!appState.isSosActive) {
+        appState.isSosActive = true;
+        playSosAlarmAndVoice();
+        appState.sosAlarmInterval = setInterval(() => {
+          if (appState.isSosActive) playSosAlarmAndVoice();
+        }, 3500);
+      }
+    }
+
+    function clearEmergencySOS() {
+      appState.isSosActive = false;
+      if (appState.sosAlarmInterval) {
+        clearInterval(appState.sosAlarmInterval);
+        appState.sosAlarmInterval = null;
+      }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      document.getElementById('sosBanner').classList.add('hidden');
+      document.body.classList.remove('sos-active-screen');
+
+      updateLedMatrixUI('CLEAR', '대기 화면 (해제됨)');
+      sendSerialCommand('CLEAR');
+      showToast('SOS 긴급 경보가 해제되었습니다.', 'info');
+    }
+
+    // =========================================================================
+    // 7. 센서 데이터 업데이트 및 실시간 Canvas 꺾은선 그래프
+    // =========================================================================
+    function updateSensorDashboard(temp, light) {
+      const now = new Date();
+      const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+      document.getElementById('tempValue').textContent = temp;
+      document.getElementById('lightValue').textContent = light;
+      document.getElementById('sensorLastUpdated').textContent = `최근 수신: ${timeStr}`;
+
+      // 상태 설명 문구
+      document.getElementById('tempStatusDesc').textContent =
+        temp >= 28 ? '다소 더운 실내 온도' : temp <= 18 ? '서늘한 실내 온도' : '쾌적한 실내 온도';
+      document.getElementById('lightStatusDesc').textContent =
+        light >= 170 ? '매우 밝음 (낮/조명 켜짐)' : light >= 70 ? '보통 밝기' : '어두움 (야간/소등)';
+
+      appState.sensorHistory.push({ time: timeStr, temp, light });
+      if (appState.sensorHistory.length > 18) {
+        appState.sensorHistory.shift();
+      }
+
+      drawSensorChart();
+    }
+
+    function drawSensorChart() {
+      const canvas = document.getElementById('sensorChartCanvas');
+      if (!canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      const w = rect.width;
+      const h = rect.height;
+      const pad = { top: 14, right: 14, bottom: 22, left: 28 };
+      const plotW = w - pad.left - pad.right;
+      const plotH = h - pad.top - pad.bottom;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // 배경 눈금선 (0 ~ 40 스케일)
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1;
+      ctx.font = '10px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#94a3b8';
+      ctx.textAlign = 'right';
+
+      for (let val = 0; val <= 40; val += 10) {
+        const y = pad.top + plotH - (val / 40) * plotH;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(w - pad.right, y);
+        ctx.stroke();
+        ctx.fillText(String(val), pad.left - 6, y + 3);
+      }
+
+      const data = appState.sensorHistory;
+      if (data.length === 0) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.textAlign = 'center';
+        ctx.font = '12px "Noto Sans KR", sans-serif';
+        ctx.fillText('마이크로비트 연결 또는 [가상 모드]를 켜면 그래프가 표시됩니다.', w / 2, h / 2);
+        return;
+      }
+
+      const stepX = data.length > 1 ? plotW / (data.length - 1) : plotW / 2;
+
+      // 1) 빛 센서 라인 (0~255 -> 0~25.5 스케일 환산)
+      ctx.beginPath();
+      ctx.strokeStyle = '#0ea5e9';
+      ctx.lineWidth = 2.5;
+      data.forEach((pt, idx) => {
+        const x = pad.left + idx * stepX;
+        const scaledLight = Math.min(40, pt.light / 10);
+        const y = pad.top + plotH - (scaledLight / 40) * plotH;
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // 2) 온도 라인
+      ctx.beginPath();
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 2.5;
+      data.forEach((pt, idx) => {
+        const x = pad.left + idx * stepX;
+        const clampedTemp = Math.max(0, Math.min(40, pt.temp));
+        const y = pad.top + plotH - (clampedTemp / 40) * plotH;
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // 데이터 포인트 점 & X축 시간 표시
+      ctx.textAlign = 'center';
+      data.forEach((pt, idx) => {
+        const x = pad.left + idx * stepX;
+        const yTemp = pad.top + plotH - (Math.max(0, Math.min(40, pt.temp)) / 40) * plotH;
+        const yLight = pad.top + plotH - (Math.min(40, pt.light / 10) / 40) * plotH;
+
+        ctx.fillStyle = '#0ea5e9';
+        ctx.beginPath();
+        ctx.arc(x, yLight, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.arc(x, yTemp, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (idx === 0 || idx === data.length - 1 || idx % 4 === 0) {
+          ctx.fillStyle = '#64748b';
+          ctx.fillText(pt.time.slice(3), x, h - 6);
+        }
+      });
+    }
+
+    // =========================================================================
+    // 8. 하단 수동 LED 제어 및 계이름 연주 패드 핸들러
+    // =========================================================================
+    function sendLedControl(patternKey) {
+      const labels = {
+        HEART: '하트 (수동 제어)',
+        SKULL: '해골 (수동 제어)',
+        SOS: 'SOS 문자열 출력',
+        HAPPY: '웃음 아이콘',
+        CLEAR: '화면 지우기',
+      };
+      updateLedMatrixUI(patternKey, labels[patternKey] || patternKey);
+      sendSerialCommand(`LED:${patternKey}`);
+      playTone(587.33, 0.12, 'sine', 0.12);
+    }
+
+    function handleNotePlay(note) {
+      document.getElementById('lastPlayedNoteBadge').textContent = `연주 중: ${note.label} (${note.freq}Hz)`;
+      playTone(note.freq, 0.35, 'triangle', 0.25);
+      sendSerialCommand(`NOTE:${note.freq}`);
+    }
+
+    // =========================================================================
+    // 9. UI 미러링, 모달 제어, 클립보드 복사 및 토스트 알림 유틸리티
+    // =========================================================================
+    function updateLedMatrixUI(patternKey, labelText) {
+      const pattern = LED_PATTERNS[patternKey] || LED_PATTERNS.CLEAR;
+      const dots = document.querySelectorAll('#ledMatrixPreview .led-dot');
+      dots.forEach((dot, idx) => {
+        if (pattern[idx]) {
+          dot.classList.remove('led-off');
+          dot.classList.add('led-on');
+        } else {
+          dot.classList.remove('led-on');
+          dot.classList.add('led-off');
+        }
+      });
+
+      const labelEl = document.getElementById('ledMirrorLabel');
+      if (labelEl && labelText) {
+        labelEl.textContent = labelText;
+      }
+    }
+
+    function openModal(modalId) {
+      const modal = document.getElementById(modalId);
+      if (modal) modal.classList.remove('hidden');
+    }
+
+    function closeModal(modalId) {
+      const modal = document.getElementById(modalId);
+      if (modal) modal.classList.add('hidden');
+    }
+
+    function copyMakeCodeSnippet() {
+      const textarea = document.createElement('textarea');
+      textarea.value = MAKECODE_JS_SOURCE;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+
+      try {
+        document.execCommand('copy');
+        showToast('MakeCode JavaScript 코드가 클립보드에 복사되었습니다!', 'success');
+      } catch (err) {
+        showToast('복사에 실패했습니다. 코드 영역을 직접 드래그하여 복사해주세요.', 'error');
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      if (!container) return;
+
+      const styles = {
+        success: 'bg-emerald-600 text-white border-emerald-400',
+        error: 'bg-rose-600 text-white border-rose-400',
+        warning: 'bg-amber-500 text-white border-amber-300',
+        info: 'bg-slate-800 text-white border-slate-600',
+      };
+
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto px-4 py-3 rounded-2xl shadow-lg border text-xs sm:text-sm font-semibold transition-all duration-300 transform translate-y-2 opacity-0 ${styles[type] || styles.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => toast.remove(), 300);
+      }, 3200);
+    }
+  </script>
+</body>
+</html>
